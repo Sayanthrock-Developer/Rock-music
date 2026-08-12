@@ -140,6 +140,18 @@ class PlayerConnection @Inject constructor(
         }
     }
 
+    fun removeQueueItem(index: Int) {
+        controller?.let { mediaController ->
+            if (index in 0 until mediaController.mediaItemCount) {
+                mediaController.removeMediaItem(index)
+            }
+        }
+    }
+
+    fun clearQueue() {
+        controller?.clearMediaItems()
+    }
+
     fun setVolume(volume: Float) {
         val safeVolume = volume.coerceIn(0f, 1f)
         _state.value = _state.value.copy(volume = safeVolume)

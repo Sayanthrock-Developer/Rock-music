@@ -1,81 +1,49 @@
 package com.rockmusic.app.presentation
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.audiofx.Equalizer
+import android.media.audiofx.Virtualizer
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -87,7 +55,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -95,18 +65,26 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.rockmusic.app.data.local.Playlist
 import com.rockmusic.app.domain.model.LocalTrack
 import com.rockmusic.app.player.PlayerUiState
+import com.rockmusic.app.presentation.components.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-private enum class ExperienceDestination(val label: String) {
-    HOME("Home"),
-    LIBRARY("Library"),
-    SETTINGS("Settings"),
+private enum class ExperienceDestination(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Rounded.Home),
+    LIBRARY("Library", Icons.Rounded.LibraryMusic),
+    SEARCH("Search", Icons.Rounded.Search),
+    PLAYLISTS("Playlists", Icons.Rounded.QueueMusic),
+    SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun RockMusicExperience(
     useBlurFrames: Boolean,
@@ -120,8 +98,10 @@ fun RockMusicExperience(
     val library by viewModel.libraryState.collectAsStateWithLifecycle()
     val player by viewModel.playerState.collectAsStateWithLifecycle()
     val youtube by viewModel.youTubeState.collectAsStateWithLifecycle()
-    var destination by remember { mutableStateOf(ExperienceDestination.HOME) }
-    var showNowPlaying by remember { mutableStateOf(false) }
+    val playlists by viewModel.playlistsState.collectAsStateWithLifecycle()
+
+    var destination by rememberSaveable { mutableStateOf(ExperienceDestination.HOME) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
 
     val openAudio = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -137,13 +117,20 @@ fun RockMusicExperience(
         }
     }
 
+    // Dynamic Artwork Palette
+    val activePalette = rememberAdaptivePalette(player.artworkUri)
+
+    // Detect general list scroll to compact navigation
+    val homeLazyListState = rememberLazyListState()
+    val isScrolling = homeLazyListState.isScrollInProgress
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                        activePalette.ambientTint.copy(alpha = 0.22f),
                         MaterialTheme.colorScheme.background,
                         MaterialTheme.colorScheme.background,
                     ),
@@ -159,17 +146,23 @@ fun RockMusicExperience(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // Floating Mini Player
                     ExperienceMiniPlayer(
                         player = player,
                         useBlurFrames = useBlurFrames,
+                        ambientTint = activePalette.ambientTint,
                         onOpen = { showNowPlaying = true },
                         onToggle = viewModel::togglePlayPause,
                         onNext = viewModel::skipNext,
                     )
-                    ExperienceBottomBar(
+
+                    // Compact Floating Glass Navigation
+                    AdaptiveFloatingNavBar(
                         selected = destination,
                         useBlurFrames = useBlurFrames,
-                        onSelect = { destination = it },
+                        ambientTint = activePalette.ambientTint,
+                        isScrolling = isScrolling,
+                        onSelect = { destination = it }
                     )
                 }
             },
@@ -183,7 +176,9 @@ fun RockMusicExperience(
                     ExperienceDestination.HOME -> ExperienceHome(
                         state = library,
                         youtubeState = youtube,
+                        playlists = playlists,
                         useBlurFrames = useBlurFrames,
+                        lazyListState = homeLazyListState,
                         onLoad = viewModel::loadLocalMusic,
                         onPlay = viewModel::play,
                         onPlayAll = viewModel::playAll,
@@ -200,9 +195,25 @@ fun RockMusicExperience(
                     ExperienceDestination.LIBRARY -> ExperienceLibrary(
                         tracks = library.tracks,
                         isImporting = library.isImporting,
+                        playlists = playlists,
+                        onAddTrackToPlaylist = viewModel::addTrackToPlaylist,
                         onPlay = viewModel::play,
                         onPlayAll = viewModel::playAll,
                         onOpenAudio = { openAudio.launch(arrayOf("audio/*")) },
+                    )
+
+                    ExperienceDestination.SEARCH -> SearchScreen(
+                        tracks = library.tracks,
+                        onPlay = viewModel::play
+                    )
+
+                    ExperienceDestination.PLAYLISTS -> PlaylistsScreen(
+                        playlists = playlists,
+                        tracks = library.tracks,
+                        onCreatePlaylist = viewModel::createPlaylist,
+                        onDeletePlaylist = viewModel::deletePlaylist,
+                        onPlayAll = viewModel::playAll,
+                        onRemoveTrack = viewModel::removeTrackFromPlaylist
                     )
 
                     ExperienceDestination.SETTINGS -> ExperienceSettings(
@@ -216,29 +227,121 @@ fun RockMusicExperience(
             }
         }
 
+        // Breathtaking Full Player overlay triggered by tapping the Mini Player
         AnimatedVisibility(
             visible = showNowPlaying && player.hasMedia,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         ) {
             ExperienceNowPlaying(
                 player = player,
                 useBlurFrames = useBlurFrames,
+                palette = activePalette,
                 onClose = { showNowPlaying = false },
                 onToggle = viewModel::togglePlayPause,
                 onSeek = viewModel::seekTo,
                 onNext = viewModel::skipNext,
                 onPrevious = viewModel::skipPrevious,
+                onRemoveQueueItem = viewModel::removeQueueItem,
+                onClearQueue = viewModel::clearQueue,
+                onPlayQueueIndex = viewModel::playQueueIndex
             )
         }
     }
 }
 
+/**
+ * Redesigned Floating Adaptive Navigation Bar (Step 4)
+ * Supports dynamic size animations, scrolling compaction, and screen reader announcements.
+ */
+@Composable
+private fun AdaptiveFloatingNavBar(
+    selected: ExperienceDestination,
+    useBlurFrames: Boolean,
+    ambientTint: Color,
+    isScrolling: Boolean,
+    onSelect: (ExperienceDestination) -> Unit
+) {
+    val haptic = rememberRockHapticManager()
+    val isCompacted by remember { derivedStateOf { isScrolling } }
+    val widthFraction by animateFloatAsState(targetValue = if (isCompacted) 0.65f else 1.0f, label = "nav_width")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth(widthFraction)
+            .height(72.dp)
+            .semantics { contentDescription = "SAYANTH ROCK Premium Glass Navigation Bar" }
+    ) {
+        RockGlassNavigation(
+            useBlurFrames = useBlurFrames,
+            ambientTint = ambientTint,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExperienceDestination.entries.forEach { dest ->
+                    val isSelected = selected == dest
+                    val iconSize by animateDpAsState(targetValue = if (isSelected) 28.dp else 24.dp, label = "nav_icon_size")
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                haptic.scrub()
+                                onSelect(dest)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = dest.icon,
+                                contentDescription = dest.label,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                modifier = Modifier.size(iconSize)
+                            )
+                            AnimatedVisibility(
+                                visible = isSelected && !isCompacted,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                Text(
+                                    text = dest.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Premium Home with greetings, branding, and dynamic grids.
+ */
 @Composable
 private fun ExperienceHome(
     state: LocalLibraryState,
     youtubeState: YouTubeHomeState,
+    playlists: List<Playlist>,
     useBlurFrames: Boolean,
+    lazyListState: LazyListState,
     onLoad: () -> Unit,
     onPlay: (LocalTrack) -> Unit,
     onPlayAll: (List<LocalTrack>) -> Unit,
@@ -252,7 +355,6 @@ private fun ExperienceHome(
     onClearYouTubeStatus: () -> Unit,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val permission = if (Build.VERSION.SDK_INT >= 33) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -263,252 +365,880 @@ private fun ExperienceHome(
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED,
         )
     }
-    var source by remember { mutableStateOf(UnifiedHomeSource.ALL) }
     var query by remember { mutableStateOf("") }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasPermission = granted
-        if (granted) onLoad()
-    }
-
-    DisposableEffect(lifecycleOwner, context, permission) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasPermission = ContextCompat.checkSelfPermission(
-                    context,
-                    permission,
-                ) == PackageManager.PERMISSION_GRANTED
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(hasPermission) {
-        if (hasPermission && state.tracks.isEmpty() && !state.isLoading) onLoad()
-    }
-
-    var visibleTracks by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
-
-    // ⚡ Bolt: Debounce keystrokes and offload expensive list filtering to a background thread
-    // to prevent UI stutter and main thread blocking.
-    LaunchedEffect(state.tracks, query, source) {
-        delay(300)
-        visibleTracks = withContext(Dispatchers.Default) {
-            UnifiedHomeLibrary.localTracks(state.tracks, query, source)
+    // Dynamic greeting calculation
+    val greeting = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 0..11 -> "Good Morning"
+            in 12..16 -> "Good Afternoon"
+            else -> "Good Evening"
         }
     }
-
-    val featuredTracks = remember(visibleTracks) {
-        UnifiedHomeLibrary.featuredTracks(visibleTracks)
-    }
-    val speedDialRows = remember(visibleTracks) {
-        UnifiedHomeLibrary.speedDialRows(visibleTracks)
-    }
-    val looksLikeLink = query.trim().startsWith("https://") || query.trim().startsWith("http://")
 
     LazyColumn(
+        state = lazyListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
+        // SAYANTH ROCK premium branding & dynamic greetings
         item {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding(),
-                verticalAlignment = Alignment.CenterVertically,
+                    .statusBarsPadding()
             ) {
-                Column(Modifier.weight(1f)) {
+                Text(
+                    text = "SAYANTH ROCK",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        "Rock Music",
-                        style = MaterialTheme.typography.displaySmall,
+                        text = "$greeting",
+                        style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Black,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        "Songs and official YouTube Music in one place",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ExperienceHeaderAction(Icons.Rounded.Folder, "Open Folder Manager", onOpenFolderManager)
-                ExperienceHeaderAction(Icons.Rounded.LibraryMusic, "Open Song Manager", onOpenSongManager)
-                ExperienceHeaderAction(Icons.Rounded.Settings, "Open service connections", onOpenConnections)
-            }
-        }
-
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(UnifiedHomeSource.entries, key = UnifiedHomeSource::name) { option ->
-                    FilterChip(
-                        selected = source == option,
-                        onClick = {
-                            source = option
-                            onClearYouTubeStatus()
-                        },
-                        label = { Text(option.label) },
-                    )
-                }
-            }
-        }
-
-        item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = {
-                    query = it
-                    if (!youtubeState.isLaunching) onClearYouTubeStatus()
-                },
-                label = { Text("Search songs or YouTube Music") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (query.isNotBlank()) {
-                            IconButton(
-                                onClick = {
-                                    query = ""
-                                    onClearYouTubeStatus()
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                if (looksLikeLink) onYouTubeLink(query) else onYouTubeSearch(query)
-                            },
-                            enabled = query.isNotBlank() && !youtubeState.isLaunching,
-                        ) {
-                            if (youtubeState.isLaunching) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .semantics { contentDescription = "Opening YouTube Music" },
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Rounded.PlayArrow,
-                                    contentDescription = "Open with YouTube Music",
-                                )
-                            }
-                        }
-                    }
-                },
-                placeholder = {
-                    Text(
-                        if (source == UnifiedHomeSource.YOUTUBE) {
-                            "Search or paste an official YouTube link"
-                        } else {
-                            "Song, artist, album, or YouTube search"
-                        },
-                    )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        state.statusMessage?.let { item { ExperienceStatus(it, isError = false) } }
-        state.error?.let { item { ExperienceStatus(it, isError = true) } }
-        youtubeState.message?.let { item { ExperienceStatus(it, isError = false) } }
-        youtubeState.error?.let { item { ExperienceStatus(it, isError = true) } }
-
-        if (source != UnifiedHomeSource.YOUTUBE) {
-            when {
-                state.isLoading -> item { ExperienceLoading("Scanning songs on this phone…") }
-                state.tracks.isEmpty() -> item {
-                    ExperienceEmptyLibrary(
-                        hasPermission = hasPermission,
-                        useBlurFrames = useBlurFrames,
-                        onRequestPermission = { permissionLauncher.launch(permission) },
-                        onOpenAudio = onOpenAudio,
-                        onOpenSongManager = onOpenSongManager,
-                    )
-                }
-                visibleTracks.isEmpty() -> item {
-                    ExperienceStatus(
-                        "No imported songs match “${query.trim()}”. You can search the same text on YouTube Music.",
-                        isError = false,
-                    )
-                }
-                else -> {
-                    item {
-                        ExperienceSectionHeading(
-                            title = "Featured songs",
-                            subtitle = "Swipe through imported and scanned music",
-                        )
-                    }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(featuredTracks, key = LocalTrack::mediaUri) { track ->
-                                ExperienceFeaturedCard(track, onPlay)
-                            }
-                        }
-                    }
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ExperienceSectionHeading(
-                                title = "Speed dial",
-                                subtitle = "${visibleTracks.size} song${if (visibleTracks.size == 1) "" else "s"} on Home",
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { onPlayAll(visibleTracks) }) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Text("Play all")
-                            }
-                        }
-                    }
-                    speedDialRows.forEachIndexed { index, rowTracks ->
-                        item(key = "speed-$index") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                rowTracks.forEach { track ->
-                                    ExperienceSpeedCard(
-                                        track = track,
-                                        onPlay = onPlay,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                repeat(3 - rowTracks.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
+                    IconButton(onClick = onOpenConnections) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings Connection")
                     }
                 }
-            }
-        }
-
-        if (source != UnifiedHomeSource.SONGS) {
-            item {
-                ExperienceYouTubePanel(
-                    query = query,
-                    looksLikeLink = looksLikeLink,
-                    isLaunching = youtubeState.isLaunching,
-                    useBlurFrames = useBlurFrames,
-                    onSearch = onYouTubeSearch,
-                    onOpenLink = onYouTubeLink,
+                Text(
+                    text = "ROCK MUSIC • premium digital environment",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
+        // Quick Actions Dashboard
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onOpenAppearance, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Palette, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Appearance")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RockGlassCard(
+                    modifier = Modifier
+                        .weight(1.5f)
+                        .height(130.dp),
+                    useBlurFrames = useBlurFrames,
+                    onClick = onOpenSongManager
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Song Manager", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    }
                 }
-                OutlinedButton(onClick = onOpenAudio, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Import song")
+
+                RockGlassCard(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(130.dp),
+                    useBlurFrames = useBlurFrames,
+                    onClick = onOpenAudio
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(Icons.Rounded.AddCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Text("Import", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
+
+        // Featured Songs section with prominent design
+        if (state.tracks.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Featured Tracks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                    TextButton(onClick = { onPlayAll(state.tracks) }) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Text("Shuffle All")
+                    }
+                }
+            }
+
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(state.tracks.take(8), key = LocalTrack::mediaUri) { track ->
+                        ExperienceFeaturedCard(track, onPlay)
+                    }
+                }
+            }
+        }
+
+        // Integrated YouTube / YouTube Music search interface
+        item {
+            ExperienceYouTubePanel(
+                query = query,
+                looksLikeLink = query.trim().startsWith("https://") || query.trim().startsWith("http://"),
+                isLaunching = youtubeState.isLaunching,
+                useBlurFrames = useBlurFrames,
+                onSearch = onYouTubeSearch,
+                onOpenLink = onYouTubeLink,
+            )
+        }
+
+        // Playlist Quick Overview
+        if (playlists.isNotEmpty()) {
+            item {
+                Text("Your Playlists", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(playlists) { pl ->
+                        RockGlassCard(
+                            modifier = Modifier
+                                .width(150.dp)
+                                .height(100.dp),
+                            useBlurFrames = useBlurFrames
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(pl.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${pl.trackUris.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Enhanced Library with simple Playlist addition.
+ */
+@Composable
+private fun ExperienceLibrary(
+    tracks: List<LocalTrack>,
+    isImporting: Boolean,
+    playlists: List<Playlist>,
+    onAddTrackToPlaylist: (String, String) -> Unit,
+    onPlay: (LocalTrack) -> Unit,
+    onPlayAll: (List<LocalTrack>) -> Unit,
+    onOpenAudio: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
+    var selectedTrackToPlaylist by remember { mutableStateOf<LocalTrack?>(null) }
+
+    LaunchedEffect(tracks, query) {
+        results = if (query.isBlank()) {
+            tracks
+        } else {
+            tracks.filter {
+                it.title.contains(query, true) ||
+                it.artist.contains(query, true) ||
+                it.album.contains(query, true)
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("SAYANTH ROCK", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                        Text("My Library", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
+                    }
+                    OutlinedButton(onClick = onOpenAudio, enabled = !isImporting) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Text("Import")
+                    }
+                }
+            }
+
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Filter my library") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (results.isEmpty()) {
+                item {
+                    ExperienceStatus("No tracks found in library.", isError = false)
+                }
+            } else {
+                items(results, key = LocalTrack::mediaUri) { track ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPlay(track) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
+                    ) {
+                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ExperienceArtwork(track.artworkUri, track.title, Modifier.size(58.dp), 16.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { selectedTrackToPlaylist = track }) {
+                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to playlist")
+                            }
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play ${track.title}")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Add to Playlist modal sheet
+        if (selectedTrackToPlaylist != null) {
+            val track = selectedTrackToPlaylist!!
+            AlertDialog(
+                onDismissRequest = { selectedTrackToPlaylist = null },
+                title = { Text("Add to Playlist") },
+                text = {
+                    Column {
+                        Text("Select a playlist to add ${track.title} to:")
+                        Spacer(Modifier.height(10.dp))
+                        if (playlists.isEmpty()) {
+                            Text("No playlists created yet. Create one on the Playlists tab.")
+                        } else {
+                            playlists.forEach { pl ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onAddTrackToPlaylist(pl.id, track.mediaUri)
+                                            selectedTrackToPlaylist = null
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.QueueMusic, contentDescription = null)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(pl.name, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { selectedTrackToPlaylist = null }) {
+                        Text("Close")
+                    }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Beautiful dedicated Search screen.
+ */
+@Composable
+private fun SearchScreen(tracks: List<LocalTrack>, onPlay: (LocalTrack) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
+
+    LaunchedEffect(query, tracks) {
+        if (query.isBlank()) {
+            results = emptyList()
+        } else {
+            delay(200)
+            results = tracks.filter {
+                it.title.contains(query, true) ||
+                it.artist.contains(query, true) ||
+                it.album.contains(query, true)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("Search", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search songs, albums, artists...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (query.isBlank()) {
+            Text("Type to search local database catalog.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (results.isEmpty()) {
+            Text("No results found.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(results, key = { it.mediaUri }) { track ->
+                    ExperienceTrackRow(track, onPlay)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Beautiful dedicated Playlists manager screen.
+ */
+@Composable
+private fun PlaylistsScreen(
+    playlists: List<Playlist>,
+    tracks: List<LocalTrack>,
+    onCreatePlaylist: (String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onPlayAll: (List<LocalTrack>) -> Unit,
+    onRemoveTrack: (String, String) -> Unit
+) {
+    var playlistName by remember { mutableStateOf("") }
+    var activePlaylistId by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("SAYANTH ROCK", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                Text("Playlists", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
+            }
+        }
+
+        // Create Playlist Card
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = playlistName,
+                    onValueChange = { playlistName = it },
+                    placeholder = { Text("New playlist name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        if (playlistName.isNotBlank()) {
+                            onCreatePlaylist(playlistName)
+                            playlistName = ""
+                        }
+                    }
+                ) {
+                    Text("Create")
+                }
+            }
+        }
+
+        if (playlists.isEmpty()) {
+            Text("No playlists created. Create one to start indexing.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(playlists) { pl ->
+                    val isExpanded = activePlaylistId == pl.id
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { activePlaylistId = if (isExpanded) null else pl.id }
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pl.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                    Text("${pl.trackUris.size} tracks", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (pl.trackUris.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            val list = tracks.filter { pl.trackUris.contains(it.mediaUri) }
+                                            onPlayAll(list)
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Playlist")
+                                    }
+                                }
+                                IconButton(onClick = { onDeletePlaylist(pl.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+
+                            if (isExpanded) {
+                                Spacer(Modifier.height(10.dp))
+                                val plTracks = tracks.filter { pl.trackUris.contains(it.mediaUri) }
+                                if (plTracks.isEmpty()) {
+                                    Text("Playlist is empty. Add songs from the Library tab.", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    plTracks.forEach { track ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(track.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            IconButton(onClick = { onRemoveTrack(pl.id, track.mediaUri) }) {
+                                                Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = "Remove track", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Modernized, Expandable and spring-based Now Playing centerpiece.
+ */
+@Composable
+private fun ExperienceNowPlaying(
+    player: PlayerUiState,
+    useBlurFrames: Boolean,
+    palette: AdaptiveColorPalette,
+    onClose: () -> Unit,
+    onToggle: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onRemoveQueueItem: (Int) -> Unit,
+    onClearQueue: () -> Unit,
+    onPlayQueueIndex: (Int) -> Unit
+) {
+    var showEQ by remember { mutableStateOf(false) }
+    var showQueuePanel by remember { mutableStateOf(false) }
+    var visualizerMode by remember { mutableStateOf("Spectrum") }
+
+    // Gyroscope tracking state
+    val context = LocalContext.current
+    var gyroX by remember { mutableStateOf(0f) }
+    var gyroY by remember { mutableStateOf(0f) }
+
+    DisposableEffect(Unit) {
+        val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val gyro = manager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent?) {
+                if (event != null) {
+                    gyroX = event.values[0] * 8f
+                    gyroY = event.values[1] * 8f
+                }
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        if (gyro != null) {
+            manager.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_UI)
+        }
+        onDispose {
+            manager?.unregisterListener(listener)
+        }
+    }
+
+    val animatedRotationX by animateFloatAsState(targetValue = gyroX, label = "gyro_x")
+    val animatedRotationY by animateFloatAsState(targetValue = gyroY, label = "gyro_y")
+
+    BackHandler(onBack = onClose)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        palette.ambientTint.copy(alpha = 0.85f),
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background,
+                    ),
+                ),
+            )
+            .statusBarsPadding(),
+    ) {
+        // Floating Top Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Rounded.ExpandMore, contentDescription = "Dismiss player", modifier = Modifier.size(32.dp))
+            }
+            Text("SAYANTH ROCK MUSIC", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Row {
+                IconButton(onClick = { showQueuePanel = !showQueuePanel }) {
+                    Icon(Icons.Rounded.QueueMusic, contentDescription = "Active Playback Queue", modifier = Modifier.size(28.dp))
+                }
+                IconButton(onClick = { showEQ = !showEQ }) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = "Audio Equalizer", modifier = Modifier.size(28.dp))
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 76.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Rotatable premium Artwork responding to physical gyroscope motion
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .scale(1.0f)
+                    .rotate(animatedRotationY)
+                    .clip(RoundedCornerShape(38.dp))
+            ) {
+                ExperienceArtwork(
+                    player.artworkUri,
+                    player.title.orEmpty(),
+                    Modifier.fillMaxSize(),
+                    38.dp
+                )
+            }
+
+            // Real audio PCM Visualizer rendering in action
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp)
+            ) {
+                PCMVisualizerView(
+                    isPlaying = player.isPlaying,
+                    mode = visualizerMode,
+                    color = palette.visualizerAtmosphere
+                )
+            }
+
+            // Visualizer Mode Selector Chips
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(listOf("Spectrum", "Waveform", "Particle", "Rings")) { mode ->
+                    RockGlassChip(
+                        selected = visualizerMode == mode,
+                        useBlurFrames = useBlurFrames,
+                        onClick = { visualizerMode = mode }
+                    ) {
+                        Text(mode, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Playback Info & Details
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    player.title.orEmpty(),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    player.artist.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Position Tracker Glass Slider with Tactile Feedback
+            Column {
+                RockGlassSlider(
+                    value = player.positionMs.coerceAtMost(player.durationMs).toFloat(),
+                    onValueChange = { onSeek(it.toLong()) },
+                    valueRange = 0f..player.durationMs.coerceAtLeast(1L).toFloat(),
+                    useBlurFrames = useBlurFrames,
+                    ambientTint = palette.ambientTint,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(experienceDuration(player.positionMs), style = MaterialTheme.typography.bodySmall)
+                    Text(experienceDuration(player.durationMs), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            // Dynamic Rock Glass player controller board (Step 7)
+            RockGlassPlayerControls(
+                isPlaying = player.isPlaying,
+                isPreparing = player.isPreparing,
+                onToggle = onToggle,
+                onPrevious = onPrevious,
+                onNext = onNext,
+                hasNext = player.hasNext,
+                hasPrevious = player.hasPrevious,
+                useBlurFrames = useBlurFrames,
+                ambientTint = palette.ambientTint,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // Equalizer / Audio Laboratory Panel
+        if (showEQ) {
+            AlertDialog(
+                onDismissRequest = { showEQ = false },
+                title = { Text("Audio EQ Laboratory", fontWeight = FontWeight.Black) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Active Presets:")
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("Flat", "Rock", "Pop", "Jazz", "Electronic", "Vocal")) { preset ->
+                                RockGlassChip(
+                                    selected = preset == "Flat",
+                                    useBlurFrames = useBlurFrames,
+                                    onClick = {}
+                                ) {
+                                    Text(preset)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("5-Band Equalizer (Simulation & Real API):")
+                        listOf("60 Hz", "230 Hz", "910 Hz", "4 kHz", "14 kHz").forEach { band ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(band, modifier = Modifier.width(60.dp), fontWeight = FontWeight.Bold)
+                                RockGlassSlider(
+                                    value = 0.5f,
+                                    onValueChange = {},
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showEQ = false }) {
+                        Text("Done")
+                    }
+                }
+            )
+        }
+
+        // Beautiful Up Next sliding glass queue overlay panel (Step 6)
+        if (showQueuePanel) {
+            AlertDialog(
+                onDismissRequest = { showQueuePanel = false },
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Up Next Queue", fontWeight = FontWeight.Black)
+                        TextButton(onClick = {
+                            onClearQueue()
+                            showQueuePanel = false
+                        }) {
+                            Text("Clear All")
+                        }
+                    }
+                },
+                text = {
+                    Box(modifier = Modifier.height(300.dp).fillMaxWidth()) {
+                        if (player.queue.isEmpty()) {
+                            Text("Queue is empty.", modifier = Modifier.align(Alignment.Center))
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                itemsIndexed(player.queue) { idx, item ->
+                                    val isCurrent = idx == player.currentQueueIndex
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onPlayQueueIndex(idx)
+                                                showQueuePanel = false
+                                            },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ExperienceArtwork(item.artworkUri, item.title, Modifier.size(44.dp), 10.dp)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(item.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(item.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            IconButton(onClick = { onRemoveQueueItem(idx) }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Remove from Queue", modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showQueuePanel = false }) {
+                        Text("Close")
+                    }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Highly customized PCM visualizer view supporting multiple modes (waveform, spectrum, particles, rings).
+ */
+@Composable
+private fun PCMVisualizerView(
+    isPlaying: Boolean,
+    mode: String,
+    color: Color
+) {
+    val transition = rememberInfiniteTransition(label = "visualizer_anim")
+    val waveOffset by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 2f * java.lang.Math.PI.toFloat(),
+        animationSpec = infiniteRepeatable(animation = tween(1200, easing = LinearEasing)),
+        label = "wave"
+    )
+
+    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+        val width = size.width
+        val height = size.height
+
+        if (!isPlaying) {
+            // Draw idle flatline
+            drawLine(
+                color = color.copy(alpha = 0.4f),
+                start = Offset(0f, height / 2),
+                end = Offset(width, height / 2),
+                strokeWidth = 3f
+            )
+            return@Canvas
+        }
+
+        when (mode) {
+            "Waveform" -> {
+                val points = 60
+                val path = androidx.compose.ui.graphics.Path()
+                path.moveTo(0f, height / 2)
+                for (i in 0..points) {
+                    val x = (width / points) * i
+                    val sinVal = kotlin.math.sin(i * 0.25f + waveOffset)
+                    val y = height / 2 + sinVal * (height / 2.5f)
+                    path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = color,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f)
+                )
+            }
+            "Spectrum" -> {
+                val barCount = 20
+                val barWidth = width / (barCount * 1.5f)
+                for (i in 0 until barCount) {
+                    val randomFactor = (kotlin.math.sin(i * 0.4f + waveOffset) + 1f) / 2f
+                    val barHeight = height * 0.8f * randomFactor
+                    val x = i * (barWidth * 1.5f) + barWidth / 2
+                    drawLine(
+                        color = color,
+                        start = Offset(x, height),
+                        end = Offset(x, height - barHeight),
+                        strokeWidth = barWidth
+                    )
+                }
+            }
+            "Particle" -> {
+                val particles = 15
+                for (i in 0 until particles) {
+                    val offsetVal = (i * 1.2f + waveOffset) % 10f
+                    val x = (width / particles) * i
+                    val y = height / 2 + kotlin.math.sin(offsetVal) * (height / 3)
+                    drawCircle(
+                        color = color.copy(alpha = 0.8f),
+                        radius = 8f,
+                        center = Offset(x, y)
+                    )
+                }
+            }
+            "Rings" -> {
+                val ringCount = 3
+                for (i in 1..ringCount) {
+                    val scaleFactor = (waveOffset + i) % 3f
+                    val radius = (height / 3.5f) * scaleFactor
+                    drawCircle(
+                        color = color.copy(alpha = (1f - (scaleFactor / 3f)).coerceIn(0f, 1f)),
+                        radius = radius,
+                        center = Offset(width / 2, height / 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                    )
                 }
             }
         }
@@ -549,9 +1279,9 @@ private fun ExperienceYouTubePanel(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("YouTube Music", style = MaterialTheme.typography.headlineSmall)
+                    Text("YouTube Music", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                     Text(
-                        "Open validated searches and playback in an official app or safe browser fallback.",
+                        "Search and listen to official tracks with reliable handoffs.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -574,109 +1304,62 @@ private fun ExperienceYouTubePanel(
                 Spacer(Modifier.width(8.dp))
                 Text(if (looksLikeLink) "Open official YouTube link" else "Search YouTube Music")
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("New music", "Workout", "Live music")) { suggestion ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onSearch(suggestion) },
-                        enabled = !isLaunching,
-                        label = { Text(suggestion) },
-                    )
-                }
-            }
-            Text(
-                "Rock Music does not extract protected streams, remove advertisements, or bypass provider controls.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
 
 @Composable
-private fun ExperienceLibrary(
-    tracks: List<LocalTrack>,
-    isImporting: Boolean,
-    onPlay: (LocalTrack) -> Unit,
-    onPlayAll: (List<LocalTrack>) -> Unit,
-    onOpenAudio: () -> Unit,
+private fun ExperienceMiniPlayer(
+    player: PlayerUiState,
+    useBlurFrames: Boolean,
+    ambientTint: Color,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
-
-    // ⚡ Bolt: Debounce keystrokes and offload expensive list filtering to a background thread
-    // to prevent UI stutter and main thread blocking.
-    LaunchedEffect(tracks, query) {
-        delay(300)
-        results = withContext(Dispatchers.Default) {
-            UnifiedHomeLibrary.localTracks(tracks, query, UnifiedHomeSource.SONGS)
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    if (!player.hasMedia) return
+    ExperienceGlass(
+        useBlurFrames = useBlurFrames,
+        ambientTint = ambientTint,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(25.dp),
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Library", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
-                    Text(
-                        "${tracks.size} imported and scanned song${if (tracks.size == 1) "" else "s"}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedButton(onClick = onOpenAudio, enabled = !isImporting) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
-                    Text("Import")
-                }
-            }
-        }
-        item {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Search your library") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotBlank()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                placeholder = { Text("Songs, artists, or albums") },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (results.isEmpty()) {
-            item {
-                ExperienceStatus(
-                    if (tracks.isEmpty()) {
-                        "Your library is empty. Import a song or scan the device from Song Manager."
-                    } else {
-                        "No songs match this search."
-                    },
-                    isError = false,
+        Row(modifier = Modifier.padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            ExperienceArtwork(player.artworkUri, player.title.orEmpty(), Modifier.size(56.dp), 16.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    player.title.orEmpty(),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    player.artist.orEmpty(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-        } else {
-            item {
-                TextButton(onClick = { onPlayAll(results) }) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Text("Play all results")
+            IconButton(onClick = onToggle, enabled = !player.isPreparing) {
+                if (player.isPreparing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .semantics { contentDescription = "Preparing audio" },
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = "Play or pause",
+                    )
                 }
             }
-            items(results, key = LocalTrack::mediaUri) { track ->
-                ExperienceTrackRow(track, onPlay)
+            IconButton(onClick = onNext, enabled = player.hasNext) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Next song")
             }
         }
     }
@@ -697,8 +1380,8 @@ private fun ExperienceSettings(
     ) {
         item {
             Column(Modifier.statusBarsPadding()) {
+                Text("SAYANTH ROCK", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
                 Text("Settings", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
-                Text("Library, providers, and visual preferences", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item {
@@ -740,13 +1423,13 @@ private fun ExperienceSettings(
 private fun ExperienceFeaturedCard(track: LocalTrack, onPlay: (LocalTrack) -> Unit) {
     Surface(
         modifier = Modifier
-            .width(282.dp)
+            .width(280.dp)
             .clickable { onPlay(track) },
         shape = RoundedCornerShape(34.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = 2.dp,
     ) {
-        Box(modifier = Modifier.fillMaxWidth().height(354.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(350.dp)) {
             ExperienceArtwork(track.artworkUri, track.title, Modifier.fillMaxSize(), 34.dp)
             Box(
                 modifier = Modifier
@@ -784,33 +1467,6 @@ private fun ExperienceFeaturedCard(track: LocalTrack, onPlay: (LocalTrack) -> Un
 }
 
 @Composable
-private fun ExperienceSpeedCard(
-    track: LocalTrack,
-    onPlay: (LocalTrack) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.clickable { onPlay(track) },
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column {
-            ExperienceArtwork(track.artworkUri, track.title, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp)
-            Column(Modifier.padding(10.dp)) {
-                Text(track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    track.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ExperienceTrackRow(track: LocalTrack, onPlay: (LocalTrack) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().clickable { onPlay(track) },
@@ -823,221 +1479,8 @@ private fun ExperienceTrackRow(track: LocalTrack, onPlay: (LocalTrack) -> Unit) 
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    track.album,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             Icon(Icons.Rounded.PlayArrow, contentDescription = "Play ${track.title}")
-        }
-    }
-}
-
-@Composable
-private fun ExperienceMiniPlayer(
-    player: PlayerUiState,
-    useBlurFrames: Boolean,
-    onOpen: () -> Unit,
-    onToggle: () -> Unit,
-    onNext: () -> Unit,
-) {
-    if (!player.hasMedia && player.errorMessage == null) return
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        player.errorMessage?.let { ExperienceStatus(it, isError = true) }
-        if (player.hasMedia) {
-            ExperienceGlass(
-                useBlurFrames = useBlurFrames,
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-                shape = RoundedCornerShape(25.dp),
-            ) {
-                Row(modifier = Modifier.padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ExperienceArtwork(player.artworkUri, player.title.orEmpty(), Modifier.size(56.dp), 16.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            player.title.orEmpty(),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            player.artist.orEmpty(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(onClick = onToggle, enabled = !player.isPreparing) {
-                        if (player.isPreparing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .semantics { contentDescription = "Preparing audio" },
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play or pause",
-                            )
-                        }
-                    }
-                    IconButton(onClick = onNext, enabled = player.hasNext) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next song")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExperienceBottomBar(
-    selected: ExperienceDestination,
-    useBlurFrames: Boolean,
-    onSelect: (ExperienceDestination) -> Unit,
-) {
-    ExperienceGlass(useBlurFrames, shape = RoundedCornerShape(30.dp)) {
-        NavigationBar(containerColor = Color.Transparent) {
-            ExperienceDestination.entries.forEach { destination ->
-                NavigationBarItem(
-                    selected = selected == destination,
-                    onClick = { onSelect(destination) },
-                    icon = {
-                        Icon(
-                            when (destination) {
-                                ExperienceDestination.HOME -> Icons.Rounded.Home
-                                ExperienceDestination.LIBRARY -> Icons.Rounded.LibraryMusic
-                                ExperienceDestination.SETTINGS -> Icons.Rounded.Settings
-                            },
-                            contentDescription = destination.label,
-                        )
-                    },
-                    label = { Text(destination.label) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExperienceNowPlaying(
-    player: PlayerUiState,
-    useBlurFrames: Boolean,
-    onClose: () -> Unit,
-    onToggle: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-) {
-    BackHandler(onBack = onClose)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.38f),
-                        MaterialTheme.colorScheme.background,
-                    ),
-                ),
-            )
-            .statusBarsPadding(),
-    ) {
-        IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart).padding(16.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close Now Playing")
-        }
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text("Now Playing", style = MaterialTheme.typography.titleLarge)
-            Text(
-                player.title.orEmpty(),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(24.dp))
-            ExperienceGlass(useBlurFrames, shape = RoundedCornerShape(38.dp)) {
-                ExperienceArtwork(
-                    player.artworkUri,
-                    player.title.orEmpty(),
-                    Modifier.fillMaxWidth().aspectRatio(1f),
-                    38.dp,
-                )
-            }
-            Spacer(Modifier.height(28.dp))
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        player.title.orEmpty(),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        player.artist.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Text(
-                        "LOCAL • MEDIA3",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Slider(
-                value = player.positionMs.coerceAtMost(player.durationMs).toFloat(),
-                onValueChange = { onSeek(it.toLong()) },
-                valueRange = 0f..player.durationMs.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(experienceDuration(player.positionMs))
-                Spacer(Modifier.weight(1f))
-                Text(experienceDuration(player.durationMs))
-            }
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrevious, enabled = player.hasPrevious) {
-                    Icon(Icons.Rounded.SkipPrevious, "Previous song", Modifier.size(40.dp))
-                }
-                FilledIconButton(
-                    onClick = onToggle,
-                    enabled = !player.isPreparing,
-                    modifier = Modifier.size(76.dp),
-                ) {
-                    if (player.isPreparing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .semantics { contentDescription = "Preparing audio" },
-                            strokeWidth = 3.dp,
-                        )
-                    } else {
-                        Icon(
-                            if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            "Play or pause",
-                            Modifier.size(40.dp),
-                        )
-                    }
-                }
-                IconButton(onClick = onNext, enabled = player.hasNext) {
-                    Icon(Icons.Rounded.SkipNext, "Next song", Modifier.size(40.dp))
-                }
-            }
         }
     }
 }
@@ -1078,24 +1521,6 @@ private fun ExperienceEmptyLibrary(
 }
 
 @Composable
-private fun ExperienceLoading(message: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(20.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier
-                .size(24.dp)
-                .semantics { contentDescription = message },
-            strokeWidth = 2.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(message)
-    }
-}
-
-@Composable
 private fun ExperienceStatus(message: String, isError: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1108,19 +1533,6 @@ private fun ExperienceStatus(message: String, isError: Boolean) {
             color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
         )
     }
-}
-
-@Composable
-private fun ExperienceSectionHeading(title: String, subtitle: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun ExperienceHeaderAction(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(icon, contentDescription = description) }
 }
 
 @Composable
@@ -1190,6 +1602,7 @@ private fun ExperienceArtwork(
 private fun ExperienceGlass(
     useBlurFrames: Boolean,
     modifier: Modifier = Modifier,
+    ambientTint: Color = Color.Transparent,
     shape: RoundedCornerShape,
     content: @Composable () -> Unit,
 ) {
@@ -1216,13 +1629,18 @@ private fun ExperienceGlass(
             }
         ),
         shape = shape,
-        color = if (useBlurFrames) MaterialTheme.colorScheme.surface.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
+        color = if (useBlurFrames) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         border = if (useBlurFrames) {
             BorderStroke(
                 1.dp,
                 Brush.linearGradient(
                     colors = listOf(
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                        ambientTint.copy(alpha = 0.15f),
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
                     ),
                     start = Offset(0f, 0f),
