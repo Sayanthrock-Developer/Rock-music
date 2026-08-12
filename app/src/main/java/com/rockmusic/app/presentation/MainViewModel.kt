@@ -7,6 +7,8 @@ import com.rockmusic.app.data.integration.NetworkStatusProvider
 import com.rockmusic.app.data.integration.OfficialProviderRouteLauncher
 import com.rockmusic.app.data.integration.YouTubeOfficialPlaybackProvider
 import com.rockmusic.app.data.local.LocalMusicRepository
+import com.rockmusic.app.data.local.PlaylistStore
+import com.rockmusic.app.data.local.Playlist
 import com.rockmusic.app.domain.integration.IntegrationAvailability
 import com.rockmusic.app.domain.integration.OfficialProviderRoute
 import com.rockmusic.app.domain.integration.ProviderCallResult
@@ -23,6 +25,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -34,6 +38,7 @@ class MainViewModel @Inject constructor(
     private val youTubeProvider: YouTubeOfficialPlaybackProvider,
     private val officialRouteLauncher: OfficialProviderRouteLauncher,
     private val networkStatusProvider: NetworkStatusProvider,
+    private val playlistStore: PlaylistStore,
 ) : ViewModel() {
     val playerState = playerConnection.state
 
@@ -45,6 +50,29 @@ class MainViewModel @Inject constructor(
 
     private val _youTubeState = MutableStateFlow(YouTubeHomeState())
     val youTubeState: StateFlow<YouTubeHomeState> = _youTubeState.asStateFlow()
+
+    // Real playlists state flow mapped directly to state architecture
+    val playlistsState = playlistStore.playlists.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    fun createPlaylist(name: String) {
+        playlistStore.createPlaylist(name)
+    }
+
+    fun deletePlaylist(id: String) {
+        playlistStore.deletePlaylist(id)
+    }
+
+    fun addTrackToPlaylist(playlistId: String, trackUri: String) {
+        playlistStore.addTrackToPlaylist(playlistId, trackUri)
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackUri: String) {
+        playlistStore.removeTrackFromPlaylist(playlistId, trackUri)
+    }
 
     fun loadLocalMusic() {
         scanDeviceMusic(
@@ -291,6 +319,9 @@ class MainViewModel @Inject constructor(
     fun skipNext() = playerConnection.skipNext()
     fun skipPrevious() = playerConnection.skipPrevious()
     fun clearPlayerError() = playerConnection.clearError()
+    fun removeQueueItem(index: Int) = playerConnection.removeQueueItem(index)
+    fun clearQueue() = playerConnection.clearQueue()
+    fun playQueueIndex(index: Int) = playerConnection.playQueueIndex(index)
 
     private fun LocalTrack.toPlayRequest() = MediaActionRequest(
         operation = MediaOperation.PLAY,

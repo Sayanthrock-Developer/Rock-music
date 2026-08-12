@@ -23,15 +23,50 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.rockmusic.app.MainActivity
 
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.Virtualizer
+
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var favouriteStore: FavouriteStore
     private var mediaSession: MediaSession? = null
 
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncFavouriteMetadata(mediaItem)
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                setupAudioEffects(audioSessionId)
+            }
+        }
+    }
+
+    private fun setupAudioEffects(audioSessionId: Int) {
+        runCatching {
+            equalizer?.release()
+            equalizer = Equalizer(0, audioSessionId).apply {
+                enabled = true
+            }
+        }
+        runCatching {
+            bassBoost?.release()
+            bassBoost = BassBoost(0, audioSessionId).apply {
+                enabled = true
+            }
+        }
+        runCatching {
+            virtualizer?.release()
+            virtualizer = Virtualizer(0, audioSessionId).apply {
+                enabled = true
+            }
         }
     }
 
@@ -75,6 +110,9 @@ class MusicService : MediaSessionService() {
         mediaSession?.release()
         mediaSession = null
         player.release()
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.release() }
         super.onDestroy()
     }
 
