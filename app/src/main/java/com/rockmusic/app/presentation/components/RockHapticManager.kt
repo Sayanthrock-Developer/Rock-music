@@ -38,6 +38,7 @@ class RockHapticManager(private val context: Context) {
         vibrate(25L, 100)
     }
 
+    @Suppress("MissingPermission")
     private fun vibrate(durationMs: Long, amplitude: Int) {
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
@@ -52,6 +53,7 @@ class RockHapticManager(private val context: Context) {
         }
     }
 
+    @Suppress("MissingPermission")
     private fun vibratePattern(timings: LongArray, amplitudes: IntArray) {
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
